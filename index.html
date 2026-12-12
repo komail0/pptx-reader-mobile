@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141416">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>PPTX Reader</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --surface: #ffffff; --text: #1d1d1f; --border: #dcdcd8; --accent: #3b6fd8;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #141416; --surface: #1e1e21; --text: #e8e8ea; --border: #2e2e33; --accent: #7ea2ff;
+    color-scheme: dark;
+  }
+  /* Custom theme: everything derives from one picked colour (--base); JS sets --base, --text and color-scheme. */
+  :root[data-theme="custom"] {
+    --bg: var(--base);
+    --surface: color-mix(in oklab, var(--base), var(--text) 7%);
+    --border: color-mix(in oklab, var(--base), var(--text) 18%);
+    --accent: color-mix(in oklch, var(--base), var(--text) 55%);
+  }
+  :root {
+    --panel: color-mix(in oklab, var(--surface) 94%, var(--accent));
+    --panel-bar: color-mix(in oklab, var(--surface) 87%, var(--accent));
+    --line: color-mix(in oklab, var(--border) 65%, var(--accent));
+    --glow: 0 12px 40px rgb(0 0 0 / .28), 0 0 0 4px color-mix(in oklab, var(--accent) 12%, transparent),
+            0 0 28px color-mix(in oklab, var(--accent) 22%, transparent);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  [hidden] { display: none !important; }
+  button, select, .btn {
+    font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:disabled { opacity: .4; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---------- library ---------- */
+  #library { height: 100%; overflow-y: auto; padding: calc(18px + env(safe-area-inset-top)) 16px 24px; }
+  #library header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  #library h1 { margin: 0 auto 0 0; font-size: 24px; }
+  .hint { opacity: .7; font-size: 14px; margin: 6px 0 14px; }
+  #importMsg { font-size: 14px; min-height: 1.4em; margin: 10px 2px; }
+  #deckList { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 12px; }
+  .deck { display: flex; align-items: center; gap: 12px; padding: 14px; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 14px; box-shadow: var(--glow); }
+  .deck .info { flex: 1; min-width: 0; cursor: pointer; }
+  .deck b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .deck small { opacity: .7; font-size: 13px; }
+  .deck .bar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 8px; overflow: hidden; }
+  .deck .bar span { display: block; height: 100%; background: var(--accent); }
+  .themes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 22px 0 0; font-size: 14px; }
+  .themes button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  input[type="color"] { width: 42px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+
+  /* ---------- viewer ---------- */
+  #viewer { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none;
+           padding: calc(10px + env(safe-area-inset-top)) 10px 10px; }
+  #view { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--glow); line-height: 0; background: #fff; }
+  #slide { display: block; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
+  #slide.anim { transition: transform .2s; }
+  #bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+         background: var(--panel-bar); border-top: 1px solid var(--line); }
+  #bar button { padding: 8px 9px; border-radius: 9px; background: transparent; border-color: transparent; }
+  #bar button[aria-pressed="true"] { color: var(--accent); }
+  #mark[aria-pressed="true"] svg { fill: currentColor; color: #f59e0b; }
+  #bar .grow { flex: 1; }
+  #count { display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; font-size: 15px; }
+  #goto { width: 4.4ch; text-align: right; font: inherit; color: var(--text); background: transparent; border: 1px solid transparent;
+          border-radius: 7px; padding: 4px 3px; }
+  #goto:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+
+  /* ---------- bottom sheets ---------- */
+  #scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .35); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #scrim.on { opacity: 1; pointer-events: auto; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 80dvh; display: flex; flex-direction: column;
+           background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: var(--glow);
+           transform: translateY(105%); transition: transform .25s; padding-bottom: env(safe-area-inset-bottom); }
+  .sheet.open { transform: none; }
+  .sheet-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 16px; background: var(--panel-bar);
+                border-bottom: 1px solid var(--line); border-radius: 18px 18px 0 0; font-size: 17px; }
+  .sheet-head b { margin-right: auto; }
+  .sheet-head small { font-size: 14px; opacity: .75; font-variant-numeric: tabular-nums; }
+  .sheet-body { flex: 1; min-height: 0; overflow-y: auto; }
+
+  #thumbGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; padding: 14px; }
+  .thumb { position: relative; padding: 0; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; background: var(--surface); display: block; }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .thumb span { position: absolute; left: 5px; bottom: 4px; font-size: 12px; padding: 1px 6px; border-radius: 6px; background: rgb(0 0 0 / .55); color: #fff; }
+  .thumb.current { outline: 3px solid var(--accent); }
+  .thumb.marked::after { content: "★"; position: absolute; top: 3px; right: 6px; color: #f59e0b; font-size: 17px; text-shadow: 0 0 3px rgb(0 0 0 / .6); }
+
+  .todo-bar { flex: none; height: 4px; background: var(--line); }
+  #todoFill { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s; }
+  #todoList { list-style: none; margin: 0; padding: 8px; }
+  #todoList li.empty { padding: 20px; opacity: .6; text-align: center; }
+  #todoList label { display: flex; gap: 12px; align-items: flex-start; padding: 10px; border-radius: 10px; font-size: 16px; }
+  #todoList input { flex: none; margin-top: 3px; width: 19px; height: 19px; accent-color: var(--accent); }
+  #todoList input:checked + span { text-decoration: line-through; opacity: .5; }
+
+  .chat-head { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel-bar); }
+  .chat-head select { flex: 1; min-width: 0; font-size: 14px; padding: 7px 8px; }
+  .chat-head #provider { flex: none; }
+  .chat-head button { font-size: 14px; padding: 7px 10px; }
+  #keyForm { flex: none; padding: 12px; border-bottom: 1px solid var(--line); font-size: 14px; background: var(--panel-bar); }
+  #keyForm .row { display: flex; gap: 8px; }
+  #keyForm input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+  #keyForm p { margin: 8px 0 0; opacity: .75; }
+  #msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; }
+  #msgs .empty { margin: auto; max-width: 28ch; text-align: center; opacity: .6; font-size: 15px; }
+  .msg { max-width: 92%; padding: 10px 14px; border-radius: 14px; font-size: 15.5px; line-height: 1.55; overflow-wrap: anywhere; box-shadow: 0 2px 10px rgb(0 0 0 / .12); }
+  .msg.user { align-self: flex-end; background: color-mix(in oklab, var(--surface) 76%, var(--accent)); border: 1px solid color-mix(in oklab, var(--accent) 35%, var(--line)); border-bottom-right-radius: 4px; }
+  .msg.model { align-self: flex-start; background: color-mix(in oklab, var(--bg) 92%, var(--accent)); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg .tag { display: block; font-size: 12.5px; opacity: .65; margin-top: 4px; }
+  .msg code { font: 13.5px ui-monospace, Consolas, monospace; background: color-mix(in oklab, var(--text) 9%, transparent); padding: 1px 5px; border-radius: 5px; }
+  .msg pre { margin: 8px 0; padding: 10px 12px; overflow-x: auto; background: color-mix(in oklab, var(--text) 9%, transparent); border: 1px solid var(--line); border-radius: 8px; }
+  .msg pre code { background: none; padding: 0; }
+  .msg.typing::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #chatForm { flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--panel-bar); display: grid; gap: 8px; }
+  #chatForm label { font-size: 13.5px; opacity: .8; display: flex; gap: 8px; align-items: center; }
+  #chatForm input[type="checkbox"] { accent-color: var(--accent); width: 17px; height: 17px; }
+  #chatForm .row { display: flex; gap: 8px; align-items: flex-end; }
+  #ask { flex: 1; min-width: 0; resize: none; font: 16px/1.4 system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg);
+         border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-height: 140px; }
+  #ask:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 25%, transparent); }
+</style>
+</head>
+<body>
+<section id="library">
+  <header>
+    <h1>PPTX Reader</h1>
+  </header>
+  <p class="hint">On your PC, open a presentation and press <b>Phone</b> to save a .deck file. Send it to this phone, then import it here.</p>
+  <label class="btn primary">Import .deck<input type="file" id="importFile" hidden></label>
+  <p id="importMsg" role="status"></p>
+  <ul id="deckList"></ul>
+  <div class="themes" role="group" aria-label="Theme">
+    Theme:
+    <button data-pick="light">Light</button>
+    <button data-pick="dark">Dark</button>
+    <button data-pick="custom">Custom</button>
+    <input type="color" id="customColor" aria-label="Custom theme colour">
+    <button id="setColor">Set</button>
+  </div>
+</section>
+
+<section id="viewer" hidden>
+  <div id="stage"><div id="view"><img id="slide" alt="" draggable="false"></div></div>
+  <nav id="bar" aria-label="Controls">
+    <button id="back" aria-label="Back to library"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <span class="grow"></span>
+    <button id="prev" aria-label="Previous slide"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <span id="count"><input id="goto" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="Go to slide number"><span id="total"></span></span>
+    <button id="next" aria-label="Next slide"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
+    <button id="mark" aria-pressed="false" aria-label="Bookmark this slide"><svg viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg></button>
+    <span class="grow"></span>
+    <button id="openThumbs" aria-label="Slides"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/></svg></button>
+    <button id="openTodo" aria-label="Topics"><svg viewBox="0 0 24 24"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M4 19h16"/></svg></button>
+    <button id="openChat" aria-label="Chat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg></button>
+  </nav>
+</section>
+
+<div id="scrim"></div>
+
+<section class="sheet" id="thumbSheet" aria-label="Slides">
+  <div class="sheet-head"><b>Slides</b><button id="marksOnly" aria-pressed="false">★ only</button><button class="close" aria-label="Close">✕</button></div>
+  <div class="sheet-body"><div id="thumbGrid"></div></div>
+</section>
+
+<section class="sheet" id="todoSheet" aria-label="Topics">
+  <div class="sheet-head"><b>Topics</b><small id="todoCount"></small><button class="close" aria-label="Close">✕</button></div>
+  <div class="todo-bar"><span id="todoFill"></span></div>
+  <div class="sheet-body"><ul id="todoList"></ul></div>
+</section>
+
+<section class="sheet" id="chatSheet" aria-label="AI chat">
+  <div class="sheet-head"><b>Chat</b><button id="newChat">New chat</button><button class="close" aria-label="Close">✕</button></div>
+  <div class="chat-head">
+    <select id="provider" aria-label="AI provider"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="groq">Groq</option></select>
+    <select id="model" aria-label="Model"></select>
+    <button id="keyBtn" aria-expanded="false">API key</button>
+  </div>
+  <div id="keyForm" hidden>
+    <div class="row">
+      <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key">
+      <button id="saveKey" class="primary">Save</button>
+    </div>
+    <p id="keyMsg"></p>
+  </div>
+  <div id="msgs" aria-live="polite"><p class="empty">Ask anything about your slides. The current slide is sent with your question when the box below is ticked.</p></div>
+  <form id="chatForm">
+    <label><input type="checkbox" id="withSlide" checked> Include current slide</label>
+    <div class="row">
+      <textarea id="ask" rows="2" placeholder="Ask about this slide…" aria-label="Message"></textarea>
+      <button id="send" type="submit" class="primary">Send</button>
+    </div>
+  </form>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.();  // ask the browser not to evict imported decks
+
+// ---------- storage: decks and slide images live in IndexedDB on the phone ----------
+const dbp = new Promise((res, rej) => {
+  const r = indexedDB.open('pptx-reader', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('decks', { keyPath: 'id' }); r.result.createObjectStore('slides'); };
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function tx(name, mode, fn) {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const t = db.transaction(name, mode);
+    const out = fn(t.objectStore(name));
+    t.oncomplete = () => res(out && 'result' in out ? out.result : out);
+    t.onerror = t.onabort = () => rej(t.error || new Error('Storage error'));
+  });
+}
+const listDecks = () => tx('decks', 'readonly', s => s.getAll());
+const deckState = id => store.get(`deck:${id}`, { idx: 0, marks: [], done: [] });
+const saveState = () => deck && store.set(`deck:${deck.id}`, state);
+
+// .deck = "PRD1", uint32 LE header length, JSON header { name, topics, sizes, type }, then images back to back.
+async function importDeck(file) {
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (String.fromCharCode(...head.slice(0, 4)) !== 'PRD1') throw new Error('This is not a .deck file from PPTX Reader.');
+  const hlen = new DataView(head.buffer).getUint32(4, true);
+  const meta = JSON.parse(new TextDecoder().decode(await file.slice(8, 8 + hlen).arrayBuffer()));
+  const id = `${meta.name}|${meta.sizes.length}|${file.size}`;
+  let off = 8 + hlen;
+  for (let i = 0; i < meta.sizes.length; i += 40) {
+    const end = Math.min(i + 40, meta.sizes.length), blobs = [];
+    for (let j = i; j < end; j++) {  // copy the bytes so the stored images don't depend on the picked file
+      blobs.push(new Blob([await file.slice(off, off + meta.sizes[j]).arrayBuffer()], { type: meta.type || 'image/png' }));
+      off += meta.sizes[j];
+    }
+    await tx('slides', 'readwrite', s => blobs.forEach((b, k) => s.put(b, `${id}/${i + k}`)));
+    $('importMsg').textContent = `Importing ${meta.name}… ${end} / ${meta.sizes.length}`;
+  }
+  await tx('decks', 'readwrite', s => s.put({ id, name: meta.name, topics: meta.topics || [], count: meta.sizes.length, size: file.size, added: Date.now() }));
+  return meta;
+}
+
+async function deleteDeck(id) {
+  await tx('slides', 'readwrite', s => s.delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`)));
+  await tx('decks', 'readwrite', s => s.delete(id));
+  localStorage.removeItem(`deck:${id}`);
+}
+
+// ---------- library ----------
+async function showLibrary() {
+  $('viewer').hidden = true; $('library').hidden = false;
+  closeSheets();
+  const decks = (await listDecks()).sort((a, b) => b.added - a.added);
+  $('deckList').replaceChildren(...decks.map(d => {
+    const st = deckState(d.id), done = d.topics.filter(t => st.done.includes(t)).length;
+    const li = document.createElement('li');
+    li.className = 'deck';
+    li.innerHTML = `<div class="info"><b></b><small></small>${d.topics.length ? '<div class="bar"><span></span></div>' : ''}</div>
+      <button class="del" aria-label="Delete deck">Delete</button>`;
+    li.querySelector('b').textContent = d.name;
+    li.querySelector('small').textContent = `${d.count} slides · ${(d.size / 1048576).toFixed(d.size < 10485760 ? 1 : 0)} MB` +
+      (d.topics.length ? ` · ${done}/${d.topics.length} topics done` : '') + (st.idx ? ` · at slide ${st.idx + 1}` : '');
+    if (d.topics.length) li.querySelector('.bar span').style.width = `${(100 * done) / d.topics.length}%`;
+    li.querySelector('.info').onclick = () => openDeck(d);
+    li.querySelector('.del').onclick = async () => {
+      if (!confirm(`Delete "${d.name}" from this phone?`)) return;
+      await deleteDeck(d.id);
+      showLibrary();
+    };
+    return li;
+  }));
+  if (!decks.length) $('deckList').innerHTML = '<li class="hint">No decks yet.</li>';
+}
+
+$('importFile').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const meta = await importDeck(file);
+    $('importMsg').textContent = `Imported ${meta.name} (${meta.sizes.length} slides).`;
+  } catch (err) {
+    $('importMsg').textContent = /quota/i.test(err.name + err.message)
+      ? 'Not enough storage space on this phone for that deck.' : `Import failed: ${err.message}`;
+  }
+  showLibrary();
+};
+
+// ---------- viewer ----------
+let deck = null, state = null, idx = 0;
+const urls = new Map();  // slide index -> object URL (kept while the deck is open)
+
+async function slideURL(i) {
+  if (urls.has(i)) return urls.get(i);
+  const blob = await tx('slides', 'readonly', s => s.get(`${deck.id}/${i}`));
+  const u = blob ? URL.createObjectURL(blob) : '';
+  urls.set(i, u);
+  return u;
+}
+
+async function openDeck(d) {
+  urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
+  deck = d; state = deckState(d.id); idx = clamp(state.idx || 0, 0, d.count - 1);
+  store.set('lastDeck', d.id);
+  $('library').hidden = true; $('viewer').hidden = false;
+  buildThumbs(); buildTodo();
+  await show();
+}
+
+async function show() {
+  if (!deck) return;
+  state.idx = idx; saveState();
+  resetZoom();
+  const u = await slideURL(idx);
+  if ($('slide').getAttribute('src') !== u) $('slide').src = u;
+  if (document.activeElement !== $('goto')) $('goto').value = idx + 1;
+  $('total').textContent = `/ ${deck.count}`;
+  $('prev').disabled = idx <= 0; $('next').disabled = idx >= deck.count - 1;
+  $('mark').setAttribute('aria-pressed', state.marks.includes(idx + 1));
+  document.querySelectorAll('.thumb.current').forEach(t => t.classList.remove('current'));
+  document.querySelector(`.thumb[data-i="${idx}"]`)?.classList.add('current');
+  [idx + 1, idx - 1].forEach(i => { if (i >= 0 && i < deck.count) slideURL(i).then(p => { new Image().src = p; }); });  // preload neighbours
+}
+const go = step => { if (deck) { idx = clamp(idx + step, 0, deck.count - 1); show(); } };
+
+function fit() {
+  const img = $('slide'), st = $('stage');
+  if (!img.naturalWidth) return;
+  const cs = getComputedStyle(st);
+  const W = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const H = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const a = img.naturalWidth / img.naturalHeight;
+  const w = Math.max(0, Math.min(W, H * a));
+  img.style.width = `${w}px`; img.style.height = `${w / a}px`;
+  resetZoom();
+}
+$('slide').onload = fit;
+new ResizeObserver(fit).observe($('stage'));
+
+$('prev').onclick = () => go(-1);
+$('next').onclick = () => go(1);
+$('back').onclick = showLibrary;
+$('mark').onclick = () => {
+  const n = idx + 1;
+  state.marks = state.marks.includes(n) ? state.marks.filter(x => x !== n) : [...state.marks, n].sort((a, b) => a - b);
+  saveState(); show(); markThumbs();
+};
+$('goto').addEventListener('focus', () => $('goto').select());
+$('goto').addEventListener('blur', () => { if (deck) $('goto').value = idx + 1; });
+$('goto').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const n = parseInt($('goto').value, 10);
+  if (n >= 1 && deck) { idx = clamp(n - 1, 0, deck.count - 1); show(); }
+  $('goto').blur();
+});
+document.addEventListener('keydown', e => {
+  if (!deck || $('viewer').hidden || e.target.closest('input, textarea, select')) return;
+  if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(1); }
+  if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(-1); }
+});
+
+// ---------- touch: swipe to change slide, pinch / double-tap to zoom, drag to pan ----------
+const MAX_ZOOM = 4;
+let mag = 1, tx0 = 0, ty0 = 0;  // current zoom and pan (px)
+function applyZoom(anim) {
+  const v = $('view'), w = v.clientWidth, h = v.clientHeight;
+  tx0 = clamp(tx0, w - w * mag, 0); ty0 = clamp(ty0, h - h * mag, 0);
+  $('slide').classList.toggle('anim', !!anim);
+  $('slide').style.transform = mag === 1 ? '' : `translate(${tx0}px, ${ty0}px) scale(${mag})`;
+}
+function zoomAt(next, cx, cy, anim) {
+  const r = $('view').getBoundingClientRect();
+  const px = cx - r.left, py = cy - r.top;
+  next = clamp(next, 1, MAX_ZOOM);
+  tx0 = px - (px - tx0) * next / mag; ty0 = py - (py - ty0) * next / mag;
+  mag = next; applyZoom(anim);
+}
+function resetZoom() { mag = 1; tx0 = ty0 = 0; applyZoom(); }
+
+const pts = new Map();
+let gesture = null, lastTap = 0;
+const stage = $('stage');
+stage.addEventListener('pointerdown', e => {
+  stage.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()];
+    gesture = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), m0: mag };
+  } else if (pts.size === 1) {
+    gesture = { type: 'one', x: e.clientX, y: e.clientY, tx: tx0, ty: ty0, t: Date.now(), moved: false };
+  }
+});
+stage.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture?.type === 'pinch' && pts.size === 2) {
+    const [a, b] = [...pts.values()];
+    zoomAt(gesture.m0 * Math.hypot(a.x - b.x, a.y - b.y) / gesture.d0, (a.x + b.x) / 2, (a.y + b.y) / 2);
+  } else if (gesture?.type === 'one') {
+    const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+    if (Math.abs(dx) + Math.abs(dy) > 10) gesture.moved = true;
+    if (mag > 1) { tx0 = gesture.tx + dx; ty0 = gesture.ty + dy; applyZoom(); }
+  }
+});
+const endPointer = e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.delete(e.pointerId);
+  if (gesture?.type === 'one' && pts.size === 0) {
+    const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+    if (mag === 1 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) go(dx < 0 ? 1 : -1);  // swipe
+    else if (!gesture.moved && Date.now() - gesture.t < 300) {
+      if (Date.now() - lastTap < 320) { mag > 1 ? (resetZoom(), applyZoom(true)) : zoomAt(2.5, e.clientX, e.clientY, true); lastTap = 0; }
+      else lastTap = Date.now();
+    }
+  }
+  if (pts.size === 0) gesture = null;
+  else if (pts.size === 1) { const p = [...pts.values()][0]; gesture = { type: 'one', x: p.x, y: p.y, tx: tx0, ty: ty0, t: 0, moved: true }; }
+};
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+
+// ---------- sheets ----------
+function openSheet(id) {
+  closeSheets();
+  $(id).classList.add('open');
+  $('scrim').classList.add('on');
+  if (id === 'thumbSheet') document.querySelector('.thumb.current')?.scrollIntoView({ block: 'center' });
+}
+function closeSheets() {
+  document.querySelectorAll('.sheet.open').forEach(s => s.classList.remove('open'));
+  $('scrim').classList.remove('on');
+}
+$('openThumbs').onclick = () => openSheet('thumbSheet');
+$('openTodo').onclick = () => openSheet('todoSheet');
+$('openChat').onclick = () => openSheet('chatSheet');
+$('scrim').onclick = closeSheets;
+document.querySelectorAll('.sheet .close').forEach(b => b.onclick = closeSheets);
+
+// Thumbnails load lazily as they scroll into view.
+const thumbObserver = new IntersectionObserver(entries => entries.forEach(async en => {
+  if (!en.isIntersecting) return;
+  thumbObserver.unobserve(en.target);
+  en.target.querySelector('img').src = await slideURL(+en.target.dataset.i);
+}), { root: $('thumbGrid').parentElement, rootMargin: '300px' });
+
+function buildThumbs() {
+  thumbObserver.disconnect();
+  const items = Array.from({ length: deck.count }, (_, i) => {
+    const b = document.createElement('button');
+    b.className = 'thumb'; b.dataset.i = i;
+    b.setAttribute('aria-label', `Slide ${i + 1}`);
+    b.innerHTML = `<img alt=""><span>${i + 1}</span>`;
+    b.onclick = () => { idx = i; closeSheets(); show(); };
+    thumbObserver.observe(b);
+    return b;
+  });
+  $('thumbGrid').replaceChildren(...items);
+  markThumbs();
+}
+function markThumbs() {
+  const only = $('marksOnly').getAttribute('aria-pressed') === 'true';
+  document.querySelectorAll('.thumb').forEach(t => {
+    const marked = state.marks.includes(+t.dataset.i + 1);
+    t.classList.toggle('marked', marked);
+    t.hidden = only && !marked;
+  });
+}
+$('marksOnly').onclick = () => {
+  $('marksOnly').setAttribute('aria-pressed', $('marksOnly').getAttribute('aria-pressed') !== 'true');
+  markThumbs();
+};
+
+// Topic checklist (from slide 2 on the PC), ticks saved per deck.
+function todoCount() {
+  const n = deck.topics.filter(t => state.done.includes(t)).length;
+  $('todoCount').textContent = deck.topics.length ? `${n} / ${deck.topics.length} done` : '';
+  $('todoFill').style.width = deck.topics.length ? `${(100 * n) / deck.topics.length}%` : '0';
+}
+function buildTodo() {
+  const items = deck.topics.map(t => {
+    const li = document.createElement('li');
+    li.innerHTML = '<label><input type="checkbox"><span></span></label>';
+    li.querySelector('span').textContent = t;
+    const cb = li.querySelector('input');
+    cb.checked = state.done.includes(t);
+    cb.onchange = () => {
+      state.done = cb.checked ? [...new Set([...state.done, t])] : state.done.filter(x => x !== t);
+      saveState(); todoCount();
+    };
+    return li;
+  });
+  if (!items.length) items.push(Object.assign(document.createElement('li'), { className: 'empty', textContent: 'No topic list was found on slide 2 of this deck.' }));
+  $('todoList').replaceChildren(...items);
+  todoCount();
+}
+
+// ---------- theme (same Light / Dark / Custom as the PC app) ----------
+const DEFAULT_CUSTOM = '#1d201e';
+function applyTheme(theme) {
+  root.dataset.theme = theme;
+  store.set('theme', theme);
+  ['--base', '--text', 'color-scheme'].forEach(p => root.style.removeProperty(p));
+  if (theme === 'custom') {
+    const color = store.get('custom', DEFAULT_CUSTOM);
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
+    const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
+    root.style.setProperty('--base', color);
+    root.style.setProperty('--text', dark ? '#ececee' : '#1d1d1f');
+    root.style.setProperty('color-scheme', dark ? 'dark' : 'light');
+  }
+  document.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pick === theme));
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#141416';
+}
+document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => applyTheme(b.dataset.pick));
+$('setColor').onclick = () => { store.set('custom', $('customColor').value); applyTheme('custom'); };
+$('customColor').value = store.get('custom', DEFAULT_CUSTOM);
+applyTheme(store.get('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+
+// ---------- chat: Gemini, OpenAI, Groq called directly from the phone ----------
+// Keys are kept in this phone's browser storage for this app only.
+const PROVIDERS = {
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta', keyUrl: 'aistudio.google.com/apikey',
+            prefer: [m => /flash/.test(m.name) && !/lite|image|tts|live|audio|embed|thinking-exp/.test(m.name)] },
+  openai: { base: 'https://api.openai.com/v1', keyUrl: 'platform.openai.com/api-keys',
+            skip: /embed|tts|whisper|dall-e|audio|realtime|transcribe|image|moderation|search|codex|instruct|babbage|davinci/,
+            prefer: [m => /^gpt-[\d.]+o?-mini$/.test(m.name), m => /^gpt-[\d.]+o?$/.test(m.name)] },
+  groq:   { base: 'https://api.groq.com/openai/v1', keyUrl: 'console.groq.com/keys', skip: /whisper|tts|guard|embed|playai|orpheus/,
+            prefer: [m => /versatile/.test(m.name), m => /llama|qwen|gpt-oss/.test(m.name)] },
+};
+const SYSTEM = 'You are a study assistant inside a slide viewer. The user is studying the slides they show you. ' +
+  'Answer clearly and concisely with short paragraphs, lists and worked examples. When a slide image is attached, base your answer on that slide.';
+const prov = () => $('provider').value;
+const keyOf = p => store.get(`key:${p}`, '');
+
+async function call(p, url, key, init = {}) {
+  const auth = p === 'gemini' ? { 'x-goog-api-key': key } : { authorization: `Bearer ${key}` };
+  const r = await fetch(`${PROVIDERS[p].base}/${url}`, { ...init, headers: { 'content-type': 'application/json', ...auth } });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    const err = new Error(j.error?.message || `Error ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  return r;
+}
+async function listModels(p, key) {
+  if (p === 'gemini') {
+    const j = await (await call(p, 'models?pageSize=200', key)).json();
+    return (j.models || []).filter(m => m.supportedGenerationMethods?.includes('generateContent') && /gemini/.test(m.name))
+      .map(m => ({ name: m.name, label: m.displayName || m.name.replace('models/', '') }));
+  }
+  const j = await (await call(p, 'models', key)).json();
+  return (j.data || []).map(m => m.id).filter(id => !PROVIDERS[p].skip.test(id)).sort().map(id => ({ name: id, label: id }));
+}
+async function* sse(r) {
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line.startsWith('data:') && line !== 'data: [DONE]') yield JSON.parse(line.slice(5));
+    }
+  }
+}
+async function streamReply(p, key, model, history, image, signal, emit) {
+  if (p === 'gemini') {
+    const contents = history.map(m => ({ role: m.role, parts: [{ text: m.text }] }));
+    if (image) contents.at(-1).parts.unshift({ inline_data: { mime_type: 'image/png', data: image } });
+    const r = await call(p, `${model}:streamGenerateContent?alt=sse`, key, { method: 'POST', signal,
+      body: JSON.stringify({ contents, systemInstruction: { parts: [{ text: SYSTEM }] } }) });
+    for await (const j of sse(r)) { if (j.error) throw new Error(j.error.message); emit((j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('')); }
+    return;
+  }
+  const messages = [{ role: 'system', content: SYSTEM }, ...history.map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }))];
+  if (image) { const last = messages.at(-1); last.content = [{ type: 'text', text: last.content }, { type: 'image_url', image_url: { url: `data:image/png;base64,${image}` } }]; }
+  const r = await call(p, 'chat/completions', key, { method: 'POST', signal, body: JSON.stringify({ model, messages, stream: true }) });
+  for await (const j of sse(r)) { if (j.error) throw new Error(j.error.message); emit(j.choices?.[0]?.delta?.content || ''); }
+}
+const blobToBase64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); });
+
+// Small markdown subset; everything is escaped first so replies can never inject HTML.
+function md(src) {
+  return esc(src).split(/```[\w+-]*\n?/).map((part, i) => i % 2
+    ? `<pre><code>${part.replace(/\n$/, '')}</code></pre>`
+    : part.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+          .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>').replace(/^#{1,6} (.+)$/gm, '<b>$1</b>')
+          .replace(/^(\s*)[-*] /gm, '$1• ').replace(/\n/g, '<br>')).join('');
+}
+
+const chatLog = [];
+let chatCtrl = null;
+function addMsg(cls, html) {
+  $('msgs').querySelector('.empty')?.remove();
+  const d = document.createElement('div');
+  d.className = `msg ${cls}`; d.innerHTML = html;
+  $('msgs').append(d); $('msgs').scrollTop = $('msgs').scrollHeight;
+  return d;
+}
+function showModels(models) {
+  const pref = store.get(`chatModel:${prov()}`);
+  let first = models[0];
+  for (const rule of PROVIDERS[prov()].prefer) {
+    const hit = [...models.filter(rule)].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))[0];
+    if (hit) { first = hit; break; }
+  }
+  $('model').replaceChildren(...models.map(m => new Option(m.label, m.name)));
+  $('model').value = models.some(m => m.name === pref) ? pref : first?.name || '';
+}
+function toggleKeyForm(open = $('keyForm').hidden) {
+  $('keyForm').hidden = !open;
+  $('keyBtn').setAttribute('aria-expanded', open);
+  if (open) $('keyMsg').textContent = `Create a key at ${PROVIDERS[prov()].keyUrl}. It is saved on this phone only.`;
+}
+async function useProvider() {
+  store.set('chatProvider', prov());
+  $('model').replaceChildren();
+  if (!keyOf(prov())) return toggleKeyForm(true);
+  toggleKeyForm(false);
+  try { showModels(await listModels(prov(), keyOf(prov()))); }
+  catch (e) { addMsg('model', `⚠ ${esc(e.message)}`); }
+}
+$('provider').onchange = useProvider;
+$('model').onchange = () => store.set(`chatModel:${prov()}`, $('model').value);
+$('keyBtn').onclick = () => toggleKeyForm();
+$('saveKey').onclick = async () => {
+  const key = $('keyInput').value.trim();
+  if (!key) return;
+  $('keyMsg').textContent = 'Checking the key…';
+  try {
+    showModels(await listModels(prov(), key));
+    store.set(`key:${prov()}`, key);
+    $('keyInput').value = '';
+    $('keyMsg').textContent = 'Saved. You can chat now.';
+    setTimeout(() => toggleKeyForm(false), 1200);
+  } catch (e) { $('keyMsg').textContent = `That key did not work: ${e.message}`; }
+};
+$('newChat').onclick = () => { chatCtrl?.abort(); chatLog.length = 0; $('msgs').innerHTML = '<p class="empty">New conversation.</p>'; };
+
+async function sendChat() {
+  if (chatCtrl) return chatCtrl.abort();
+  const text = $('ask').value.trim();
+  if (!text) return;
+  const p = prov(), key = keyOf(p), model = $('model').value;
+  if (!key || !model) return toggleKeyForm(true);
+  const withSlide = $('withSlide').checked && deck;
+  $('ask').value = '';
+  addMsg('user', esc(text).replace(/\n/g, '<br>') + (withSlide ? `<span class="tag">with slide ${idx + 1}</span>` : ''));
+  chatLog.push({ role: 'user', text });
+  const out = addMsg('model typing', '');
+  let reply = '', error = '';
+  const emit = t => { if (t) { reply += t; out.innerHTML = md(reply); $('msgs').scrollTop = $('msgs').scrollHeight; } };
+  chatCtrl = new AbortController();
+  $('send').textContent = 'Stop';
+  try {
+    const image = withSlide ? await blobToBase64(await tx('slides', 'readonly', s => s.get(`${deck.id}/${idx}`))) : null;
+    try {
+      await streamReply(p, key, model, chatLog, image, chatCtrl.signal, emit);
+    } catch (err) {
+      if (!image || p === 'gemini' || ![400, 404, 415, 422].includes(err.status)) throw err;
+      emit('(This model cannot read images, so the slide was not sent.)\n\n');
+      await streamReply(p, key, model, chatLog, null, chatCtrl.signal, emit);
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') error = err.message;
+  }
+  chatCtrl = null;
+  $('send').textContent = 'Send';
+  out.classList.remove('typing');
+  if (reply) chatLog.push({ role: 'model', text: reply });
+  out.innerHTML = md(reply) + (error ? `${reply ? '<br><br>' : ''}⚠ ${esc(error)}` : '') || 'No reply came back.';
+}
+$('chatForm').onsubmit = e => { e.preventDefault(); sendChat(); };
+$('provider').value = store.get('chatProvider', 'gemini');
+if (!$('provider').value) $('provider').value = 'gemini';
+useProvider();
+
+// ---------- start: reopen the last deck, otherwise show the library ----------
+(async () => {
+  const last = store.get('lastDeck');
+  const d = last && (await tx('decks', 'readonly', s => s.get(last)));
+  if (d) openDeck(d); else showLibrary();
+})().catch(err => { showLibrary(); $('importMsg').textContent = err.message; });
+</script>
+</body>
+</html>
