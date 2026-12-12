@@ -1,6 +1,6 @@
 // Offline support: keep the app files cached; serve them from the cache and refresh them in the background.
 // AI API calls (other origins) always go straight to the network.
-const CACHE = 'pptx-reader-v1';
+const CACHE = 'pptx-reader-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

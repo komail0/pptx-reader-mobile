@@ -72,16 +72,24 @@
   #view { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--glow); line-height: 0; background: #fff; }
   #slide { display: block; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
   #slide.anim { transition: transform .2s; }
-  #bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  #stage { position: relative; }
+  #stage.rot #view { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(90deg); }
+  #bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
          background: var(--panel-bar); border-top: 1px solid var(--line); }
-  #bar button { padding: 8px 9px; border-radius: 9px; background: transparent; border-color: transparent; }
+  #bar button { padding: 7px 6px; border-radius: 9px; background: transparent; border-color: transparent; }
   #bar button[aria-pressed="true"] { color: var(--accent); }
   #mark[aria-pressed="true"] svg { fill: currentColor; color: #f59e0b; }
   #bar .grow { flex: 1; }
-  #count { display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; font-size: 15px; }
-  #goto { width: 4.4ch; text-align: right; font: inherit; color: var(--text); background: transparent; border: 1px solid transparent;
+  #count { flex: none; display: flex; align-items: center; gap: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 15px; }
+  #goto { width: 3.8ch; text-align: right; font: inherit; color: var(--text); background: transparent; border: 1px solid transparent;
           border-radius: 7px; padding: 4px 3px; }
   #goto:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+
+  @media (max-width: 350px) {  /* very small phones: tighter bar so everything fits */
+    #bar { padding-left: 4px; padding-right: 4px; }
+    #bar button { padding: 6px 3px; }
+    #bar svg { width: 18px; height: 18px; }
+  }
 
   /* ---------- bottom sheets ---------- */
   #scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .35); opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -166,6 +174,7 @@
     <button id="prev" aria-label="Previous slide"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
     <span id="count"><input id="goto" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="Go to slide number"><span id="total"></span></span>
     <button id="next" aria-label="Next slide"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
+    <button id="rotate" aria-pressed="false" aria-label="Rotate slide 90 degrees" title="Rotate slide"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0115.5-6.2L21 8M21 3v5h-5"/><rect x="7" y="10" width="10" height="7" rx="1"/></svg></button>
     <button id="mark" aria-pressed="false" aria-label="Bookmark this slide"><svg viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg></button>
     <span class="grow"></span>
     <button id="openThumbs" aria-label="Slides"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/></svg></button>
@@ -355,7 +364,8 @@ function fit() {
   const W = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const H = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   const a = img.naturalWidth / img.naturalHeight;
-  const w = Math.max(0, Math.min(W, H * a));
+  $('stage').classList.toggle('rot', rotated);
+  const w = Math.max(0, rotated ? Math.min(H, W * a) : Math.min(W, H * a));
   img.style.width = `${w}px`; img.style.height = `${w / a}px`;
   resetZoom();
 }
@@ -394,13 +404,32 @@ function applyZoom(anim) {
   $('slide').style.transform = mag === 1 ? '' : `translate(${tx0}px, ${ty0}px) scale(${mag})`;
 }
 function zoomAt(next, cx, cy, anim) {
-  const r = $('view').getBoundingClientRect();
-  const px = cx - r.left, py = cy - r.top;
+  const [px, py] = toSlide(cx, cy);
   next = clamp(next, 1, MAX_ZOOM);
   tx0 = px - (px - tx0) * next / mag; ty0 = py - (py - ty0) * next / mag;
   mag = next; applyZoom(anim);
 }
 function resetZoom() { mag = 1; tx0 = ty0 = 0; applyZoom(); }
+
+// Rotate option: turn the slide 90° so it fills a portrait screen sideways (or back). Gestures follow the slide.
+let rotated = store.get('rotated', false);
+// Screen point -> point in the slide's own (unrotated) coordinates.
+function toSlide(x, y) {
+  const v = $('view'), r = v.getBoundingClientRect();
+  if (!rotated) return [x - r.left, y - r.top];
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  return [v.offsetWidth / 2 + (y - cy), v.offsetHeight / 2 - (x - cx)];
+}
+// Screen movement -> movement along the slide's own axes.
+const slideDelta = (dx, dy) => rotated ? [dy, -dx] : [dx, dy];
+function setRotated(on) {
+  rotated = on;
+  store.set('rotated', on);
+  $('rotate').setAttribute('aria-pressed', on);
+  fit();
+}
+$('rotate').onclick = () => setRotated(!rotated);
+$('rotate').setAttribute('aria-pressed', rotated);
 
 const pts = new Map();
 let gesture = null, lastTap = 0;
@@ -424,7 +453,8 @@ stage.addEventListener('pointermove', e => {
   } else if (gesture?.type === 'one') {
     const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
     if (Math.abs(dx) + Math.abs(dy) > 10) gesture.moved = true;
-    if (mag > 1) { tx0 = gesture.tx + dx; ty0 = gesture.ty + dy; applyZoom(); }
+    const [sx, sy] = slideDelta(dx, dy);
+    if (mag > 1) { tx0 = gesture.tx + sx; ty0 = gesture.ty + sy; applyZoom(); }
   }
 });
 const endPointer = e => {
@@ -432,7 +462,8 @@ const endPointer = e => {
   pts.delete(e.pointerId);
   if (gesture?.type === 'one' && pts.size === 0) {
     const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
-    if (mag === 1 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) go(dx < 0 ? 1 : -1);  // swipe
+    const [sx, sy] = slideDelta(dx, dy);
+    if (mag === 1 && Math.abs(sx) > 50 && Math.abs(sx) > Math.abs(sy) * 1.3) go(sx < 0 ? 1 : -1);  // swipe along the slide
     else if (!gesture.moved && Date.now() - gesture.t < 300) {
       if (Date.now() - lastTap < 320) { mag > 1 ? (resetZoom(), applyZoom(true)) : zoomAt(2.5, e.clientX, e.clientY, true); lastTap = 0; }
       else lastTap = Date.now();
