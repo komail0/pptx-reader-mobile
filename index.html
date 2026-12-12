@@ -52,6 +52,9 @@
   #library header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
   #library h1 { margin: 0 auto 0 0; font-size: 24px; }
   .hint { opacity: .7; font-size: 14px; margin: 6px 0 14px; }
+  #howto { opacity: .85; }
+  #howto summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+  #howto p { margin: 8px 0 0; line-height: 1.5; }
   #importMsg { font-size: 14px; min-height: 1.4em; margin: 10px 2px; }
   #deckList { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 12px; }
   .deck { display: flex; align-items: center; gap: 12px; padding: 14px; background: var(--panel); border: 1px solid var(--line);
@@ -152,7 +155,14 @@
   <header>
     <h1>PPTX Reader</h1>
   </header>
-  <p class="hint">On your PC, open a presentation and press <b>Phone</b> to save a .deck file. Send it to this phone, then import it here.</p>
+  <p class="hint">On your PC, open a presentation and press <b>Phone</b> to save a .deck file, then send it to this phone.</p>
+  <details class="hint" id="howto">
+    <summary>Got it on WhatsApp? How to import</summary>
+    <p><b>Android:</b> in the WhatsApp chat, long-press the file, tap <b>Share</b> (the arrow), and choose <b>PPTX Reader</b>.
+       It imports by itself. If PPTX Reader is not in the list, tap Import below and open
+       <i>Internal storage › Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Documents</i>.</p>
+    <p><b>iPhone:</b> in WhatsApp, open the file, tap Share, choose <b>Save to Files</b>, then tap Import below and pick it from Files.</p>
+  </details>
   <label class="btn primary">Import .deck<input type="file" id="importFile" hidden></label>
   <p id="importMsg" role="status"></p>
   <ul id="deckList"></ul>
@@ -736,7 +746,28 @@ if (!$('provider').value) $('provider').value = 'gemini';
 useProvider();
 
 // ---------- start: reopen the last deck, otherwise show the library ----------
+// A file shared to the app (Android Share menu) waits in a cache; import it first.
+async function importShared() {
+  if (!new URLSearchParams(location.search).has('shared')) return false;
+  history.replaceState(null, '', './');
+  const cache = await caches.open('pptx-reader-share');
+  const res = await cache.match('./shared-deck');
+  if (!res) return false;
+  await showLibrary();
+  try {
+    const name = decodeURIComponent(res.headers.get('x-name') || 'shared.deck');
+    const meta = await importDeck(new File([await res.blob()], name));
+    $('importMsg').textContent = `Imported ${meta.name} (${meta.sizes.length} slides).`;
+  } catch (err) {
+    $('importMsg').textContent = `Import failed: ${err.message}`;
+  }
+  await cache.delete('./shared-deck');
+  await showLibrary();
+  return true;
+}
+
 (async () => {
+  if (await importShared()) return;
   const last = store.get('lastDeck');
   const d = last && (await tx('decks', 'readonly', s => s.get(last)));
   if (d) openDeck(d); else showLibrary();
